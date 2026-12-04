@@ -47,7 +47,12 @@
   <section class="card">
     <div class="row">
       <button id="recBtn" class="btn rec" disabled>● 시작</button>
-      <div class="meter"><div id="level"></div></div>
+      <div class="vad">
+        <div class="meter" title="막대가 세로선을 넘으면 말소리로 인식합니다"><div id="level"></div><div id="thr" class="thr"></div></div>
+        <label class="sens">감도
+          <input id="sens" type="range" min="0" max="100" step="5">
+          <span id="sensVal"></span></label>
+      </div>
     </div>
     <div class="row wrap">
       <span class="label" style="margin:0">말하는 언어</span>
@@ -59,6 +64,7 @@
     <div id="trStatus" class="status"></div>
     <div id="status" class="status">회의록을 생성한 뒤 [시작]을 누르세요.</div>
     <div id="speed" class="speed"></div>
+    <div id="skipped" class="muted"></div>
     <div id="progress" class="progress" hidden><div></div></div>
   </section>
 
@@ -67,6 +73,9 @@
       <h2>회의내용</h2>
       <span id="count" class="muted"></span>
     </div>
+    <label class="sens">글자 크기
+      <input id="fontSize" type="range" min="12" max="30" step="1">
+      <span id="fontVal"></span></label>
     <ol id="entries" class="entries"></ol>
     <div id="pending" class="pending" hidden>인식 중…</div>
   </section>

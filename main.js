@@ -19,7 +19,8 @@ const sec2hms = (s) => `${pad(Math.floor(s / 3600))}:${pad(Math.floor(s / 60) % 
 
 // ---------------------------------------------------------------- 설정 (폰에 저장)
 const settings = Object.assign(
-  { departments: ["QA"], dept: "QA", engine: "auto", language: "auto", timestamps: true },
+  { departments: ["QA"], dept: "QA", engine: "auto", language: "auto", timestamps: true, sensitivity: 60,
+    fontSize: 16 },
   JSON.parse(localStorage.getItem("pm-settings") || "{}"));
 delete settings.model;   // 예전 설정(Whisper 모델 이름)은 쓰지 않음
 
@@ -156,8 +157,10 @@ class Segmenter {
     let s = 0;
     for (let i = 0; i < block.length; i++) s += block[i] * block[i];
     const rms = Math.sqrt(s / block.length);
-    this.onLevel(Math.min(1, rms * 12));
-    const loud = rms > Math.max(this.noise * 3, 0.008);
+    // 말소리 기준: 주변 소음의 3배 이상이면서, 감도 바로 정한 최소 크기 이상
+    const thr = Math.max(this.noise * 3, vadFloor());
+    const loud = rms > thr;
+    this.onLevel(rms, thr, loud);
     this.samples += block.length;
     if (!this.inSpeech) {
       if (!loud) this.noise = 0.95 * this.noise + 0.05 * rms;
@@ -188,6 +191,9 @@ class Segmenter {
 
 // ---------------------------------------------------------------- 인식 대기열
 const queue = [];
+const NOISE_SCORE = -0.45;   // 정상 말소리 -0.01~-0.1, 잡음을 받아 적은 헛문장 -0.6 (시험값)
+let skipped = 0;
+function showSkipped() { $("skipped").textContent = skipped ? `잡음으로 보여 건너뛴 소리 ${skipped}개` : ""; }
 let lastError = "";
 let busy = false;
 function enqueue(audio, label) {
@@ -204,8 +210,11 @@ async function pump() {
       updatePending();
       try {
         await ensureModel();
-        const { text, lang } = await transcribe(audio);
-        if (text && !(text.length < 40 && HALLUCINATIONS.some((h) => text.includes(h)))) {
+        const { text, lang, score } = await transcribe(audio);
+        console.debug("인식", { text, lang, score });
+        // 모델이 거의 확신하지 못한 결과 = 잡음을 억지로 받아 적은 것 → 버림
+        if (score !== undefined && score < NOISE_SCORE) { skipped++; showSkipped(); }
+        else if (text && !(text.length < 40 && HALLUCINATIONS.some((h) => text.includes(h)))) {
           await addEntry(label, text, lang);
         }
       } catch (e) {
@@ -600,7 +609,21 @@ function summarize() {
 // ---------------------------------------------------------------- 화면 도우미
 function setStatus(t) { $("status").textContent = t; }
 function setBadge(t) { $("modelBadge").textContent = t; }
-function setLevel(v) { $("level").style.width = `${Math.round(v * 100)}%`; }
+// 소리 막대: 작은 소리도 보이도록 데시벨(-60~-10dB) 눈금
+const meterPos = (rms) => Math.min(1, Math.max(0, (20 * Math.log10(Math.max(rms, 1e-6)) + 60) / 50));
+function setLevel(rms = 0, thr = vadFloor(), loud = false) {
+  $("level").style.width = `${Math.round(meterPos(rms) * 100)}%`;
+  $("level").classList.toggle("loud", loud);
+  $("thr").style.left = `${(meterPos(thr) * 100).toFixed(1)}%`;
+}
+
+// 감도(0~100) → 말소리로 볼 최소 크기. 100=아주 민감(-50dB), 0=큰 소리만(-15dB). 기본 60
+const vadFloor = () => Math.pow(10, (-50 + (100 - settings.sensitivity) * 0.35) / 20);
+function showSensitivity() {
+  $("sens").value = settings.sensitivity;
+  $("sensVal").textContent = settings.sensitivity;
+  if (!recording) setLevel(0);
+}
 function showProgress(pct) {
   $("progress").hidden = pct == null;
   if (pct != null) $("progress").firstElementChild.style.width = pct + "%";
@@ -662,6 +685,20 @@ $("translate").onchange = () => {
   if (settings.translate) ensureTranslator().catch(() => {});
   else $("trStatus").textContent = "";
 };
+// 회의내용 글자 크기
+function showFontSize() {
+  $("fontSize").value = settings.fontSize;
+  $("fontVal").textContent = settings.fontSize;
+  $("entries").style.setProperty("--entry-size", settings.fontSize + "px");
+}
+$("fontSize").addEventListener("input", () => {
+  settings.fontSize = +$("fontSize").value; saveSettings(); showFontSize();
+});
+showFontSize();
+$("sens").addEventListener("input", () => {
+  settings.sensitivity = +$("sens").value; saveSettings(); showSensitivity();
+});
+showSensitivity();
 $("timestamps").checked = settings.timestamps;
 $("timestamps").onchange = () => { settings.timestamps = $("timestamps").checked; saveSettings(); renderAll(); };
 $("tplFile").addEventListener("change", (e) => chooseTemplate(e.target.files[0]));

@@ -67,3 +67,15 @@ textarea { width: 100%; font: inherit; font-size: 15px; line-height: 1.5; paddin
 .entries .body { flex: 1; min-width: 0; }
 .entries .tr { color: var(--navy); font-size: 14px; margin-top: 3px; }
 .entries .tr.wait { color: var(--muted); font-style: italic; }
+.vad { flex: 1; min-width: 0; }
+.meter { position: relative; height: 14px; border-radius: 7px; }
+#level { background: #B8C2CC; }
+#level.loud { background: #27AE60; }
+.thr { position: absolute; top: -3px; bottom: -3px; width: 3px; margin-left: -1px; background: var(--red); border-radius: 2px; }
+.sens { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); margin-top: 8px; }
+.sens input { flex: 1; min-width: 0; accent-color: var(--navy); }
+#sensVal { width: 2.5em; text-align: right; color: var(--ink); font-weight: 700; }
+.entries { --entry-size: 16px; }
+.entries .text { font-size: var(--entry-size); }
+.entries .tr { font-size: calc(var(--entry-size) * 0.88); }
+.entries .meta { font-size: max(11px, calc(var(--entry-size) * 0.75)); }

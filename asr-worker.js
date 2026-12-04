@@ -148,13 +148,13 @@ async function transcribe(audio, language) {
     return { lang: opts.language, text: (await p(audio, opts)).text };
   }
   // Moonshine
-  if (language === "en") return { lang: "en", text: (await moonshine(models.moonEn, audio)).text };
+  if (language === "en") { const en = await moonshine(models.moonEn, audio); return { lang: "en", ...en }; }
   const ko = await moonshine(models.moonKo, audio);
-  if (language === "ko") return { lang: "ko", text: ko.text };
+  if (language === "ko") return { lang: "ko", ...ko };
   // 자동: 영어 모델로도 받아 적어 확신도가 높은 쪽 선택
   // (한국어 모델은 영어 발음을 한글로 그럴듯하게 받아 적어 한국어 확신도만으로는 영어를 놓침 — 실사용에서 확인)
   const en = await moonshine(models.moonEn, audio);
-  return en.text && en.score > ko.score ? { lang: "en", text: en.text } : { lang: "ko", text: ko.text };
+  return en.text && en.score > ko.score ? { lang: "en", ...en } : { lang: "ko", ...ko };
 }
 
 self.onmessage = async ({ data }) => {
@@ -168,8 +168,8 @@ self.onmessage = async ({ data }) => {
       postMessage({ type: "ready", threads: env.backends.onnx.wasm.numThreads, device, engine });
     } else if (data.type === "transcribe") {
       const t0 = performance.now();
-      const { text, lang } = await transcribe(data.audio, data.language);
-      postMessage({ type: "result", id: data.id, text: (text || "").trim(), lang,
+      const { text, lang, score } = await transcribe(data.audio, data.language);
+      postMessage({ type: "result", id: data.id, text: (text || "").trim(), lang, score,
                     sec: (performance.now() - t0) / 1000, audioSec: data.audio.length / 16000 });
     }
   } catch (e) {
