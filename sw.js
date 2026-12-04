@@ -1,5 +1,5 @@
 // 서비스워커: ① 앱 파일을 폰에 저장해 인터넷 없이 실행 ② 빠른 인식(멀티스레드)을 위한 보안 헤더 추가
-const VERSION = "20261204015002";
+const VERSION = "20261204024524";
 const CACHE = "pm-app-" + VERSION;
 const SHELL = [
   "./", "index.html", "style.css", "main.js", "docx.js", "asr-worker.js", "summary-worker.js", "opfs-cache.js", "recorder-worklet.js",

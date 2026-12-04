@@ -19,8 +19,15 @@ const sec2hms = (s) => `${pad(Math.floor(s / 3600))}:${pad(Math.floor(s / 60) % 
 
 // ---------------------------------------------------------------- 설정 (폰에 저장)
 const settings = Object.assign(
-  { departments: ["QA"], dept: "QA", model: "small", language: "auto", timestamps: true },
+  { departments: ["QA"], dept: "QA", engine: "auto", language: "auto", timestamps: true },
   JSON.parse(localStorage.getItem("pm-settings") || "{}"));
+delete settings.model;   // 예전 설정(Whisper 모델 이름)은 쓰지 않음
+
+// 인식 엔진: 폰은 '빠름'(Moonshine), PC는 '정확'(Whisper small)이 기본
+const IS_PHONE = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+const ENGINE_NAME = { fast: "빠름", small: "정확" };
+const currentEngine = () => (settings.engine === "auto" ? (IS_PHONE ? "fast" : "small") : settings.engine);
+const loadKey = () => currentEngine() + ":" + settings.language;
 const saveSettings = () => localStorage.setItem("pm-settings", JSON.stringify(settings));
 
 // ---------------------------------------------------------------- 저장소 (IndexedDB)
@@ -73,13 +80,15 @@ worker.onmessage = ({ data }) => {
       " — 처음 한 번은 인터넷으로 받습니다.");
   } else if (data.type === "ready") {
     modelState = "ready";
-    localStorage.setItem("pm-model-" + loadingModel, "1");
+    localStorage.setItem("pm-ready-" + loadingModel, "1");
     showProgress(null);
-    setBadge(`${loadingModel} 준비됨 · ${data.device === "webgpu" ? "GPU" : "CPU"}`);
+    setBadge(`${ENGINE_NAME[data.engine]} 모드 · ${data.device === "webgpu" ? "GPU" : "CPU"}`);
+    speed = [];
     setStatus(recording ? "듣는 중…" : "준비되었습니다.");
     loadWaiters.forEach((w) => w.res()); loadWaiters = [];
   } else if (data.type === "result" || data.type === "error") {
     const job = jobs.get(data.id);
+    if (data.type === "result") noteSpeed(data.sec, data.audioSec);
     if (job) { jobs.delete(data.id); data.type === "result" ? job.res(data) : job.rej(new Error(data.message)); }
     else if (data.type === "error") {  // 모델 불러오기 실패
       modelState = "error";
@@ -92,16 +101,38 @@ worker.onmessage = ({ data }) => {
 };
 
 function ensureModel() {
-  if (modelState === "ready" && loadingModel === settings.model) return Promise.resolve();
+  if (modelState === "ready" && loadingModel === loadKey()) return Promise.resolve();
   const p = new Promise((res, rej) => loadWaiters.push({ res, rej }));
-  if (modelState !== "loading" || loadingModel !== settings.model) {
+  if (modelState !== "loading" || loadingModel !== loadKey()) {
     modelState = "loading";
-    loadingModel = settings.model;
+    loadingModel = loadKey();
     setBadge("모델 불러오는 중");
     setStatus("음성인식 모델 불러오는 중…");
-    worker.postMessage({ type: "load", model: settings.model });
+    worker.postMessage({ type: "load", engine: currentEngine(),
+                         language: settings.language === "auto" ? null : settings.language });
   }
   return p;
+}
+
+// 처리 속도: 최근 구간들의 (처리 시간 ÷ 말한 시간). 1보다 크면 말보다 늦게 따라감
+let speed = [];
+function noteSpeed(sec, audioSec) {
+  if (!audioSec) return;
+  speed.push([sec, audioSec]);
+  if (speed.length > 8) speed.shift();
+  const r = speed.reduce((a, [s]) => a + s, 0) / speed.reduce((a, [, x]) => a + x, 0);
+  $("speed").textContent = `처리 속도: 말 1초에 ${r.toFixed(1)}초` + (r > 1 ? " (말보다 느림)" : "");
+  $("speed").className = "speed " + (r > 1 ? "slow" : "ok");
+  if (r > 1.3 && speed.length >= 4 && currentEngine() === "small" && !slowWarned) {
+    slowWarned = true;
+    banner("이 기기에서는 '정확' 모드가 느립니다. 설정 → 인식 모드를 '빠름'으로 바꾸면 훨씬 빨라집니다.");
+  }
+}
+let slowWarned = false;
+
+function reloadModel() {
+  modelState = "none"; setBadge("모델 준비 전");
+  if (localStorage.getItem("pm-ready-" + loadKey())) ensureModel().catch(() => {});
 }
 
 function transcribe(audio) {
@@ -532,14 +563,18 @@ $("addDept").onclick = () => {
   if (!settings.departments.includes(d)) settings.departments.push(d);
   settings.dept = d; saveSettings(); fillDepts(); showNextNo();
 };
-$("model").value = settings.model;
+$("model").value = settings.engine;
 $("model").onchange = () => {
-  settings.model = $("model").value; saveSettings();
-  modelState = "none"; setBadge("모델 준비 전");
-  if (localStorage.getItem("pm-model-" + settings.model)) ensureModel().catch(() => {});
+  if (recording) { alert("녹음을 정지한 뒤에 바꾸세요."); $("model").value = settings.engine; return; }
+  settings.engine = $("model").value; saveSettings();
+  reloadModel();
 };
 $("language").value = settings.language;
-$("language").onchange = () => { settings.language = $("language").value; saveSettings(); };
+$("language").onchange = () => {
+  if (recording) { alert("녹음을 정지한 뒤에 바꾸세요."); $("language").value = settings.language; return; }
+  settings.language = $("language").value; saveSettings();
+  reloadModel();
+};
 $("timestamps").checked = settings.timestamps;
 $("timestamps").onchange = () => { settings.timestamps = $("timestamps").checked; saveSettings(); renderAll(); };
 $("tplFile").addEventListener("change", (e) => chooseTemplate(e.target.files[0]));
@@ -572,7 +607,7 @@ document.addEventListener("visibilitychange", async () => {
   if (!window.isSecureContext || !navigator.mediaDevices) {
     banner("이 주소에서는 마이크를 쓸 수 없습니다. https:// 주소로 열어 주세요.");
   }
-  if (localStorage.getItem("pm-model-" + settings.model)) ensureModel().catch(() => {});
+  if (localStorage.getItem("pm-ready-" + loadKey())) ensureModel().catch(() => {});
   navigator.storage?.persist?.().catch(() => {});   // 받은 모델이 저절로 지워지지 않게 요청
   // 오프라인 동작 + 빠른 인식(멀티스레드)을 위한 서비스워커
   if ("serviceWorker" in navigator) {

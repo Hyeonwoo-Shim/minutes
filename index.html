@@ -50,6 +50,7 @@
       <div class="meter"><div id="level"></div></div>
     </div>
     <div id="status" class="status">회의록을 생성한 뒤 [시작]을 누르세요.</div>
+    <div id="speed" class="speed"></div>
     <div id="progress" class="progress" hidden><div></div></div>
   </section>
 
@@ -90,10 +91,11 @@
       <select id="dept"></select>
       <button id="addDept" class="btn ghost small">부서 추가</button>
     </div>
-    <label class="label" for="model">인식 모델</label>
+    <label class="label" for="model">인식 모드</label>
     <select id="model">
-      <option value="small">정확 (small, 약 300~400MB)</option>
-      <option value="base">빠름 (base, 약 100~200MB)</option>
+      <option value="auto">자동 (폰: 빠름, PC: 정확)</option>
+      <option value="fast">빠름 — 폰 권장 (약 220MB)</option>
+      <option value="small">정확 — 고성능 PC용 (약 400MB)</option>
     </select>
     <label class="label" for="language">언어</label>
     <select id="language">
