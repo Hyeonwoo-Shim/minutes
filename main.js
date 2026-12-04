@@ -27,7 +27,7 @@ delete settings.model;   // 예전 설정(Whisper 모델 이름)은 쓰지 않�
 const IS_PHONE = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
 const ENGINE_NAME = { fast: "빠름", small: "정확" };
 const currentEngine = () => (settings.engine === "auto" ? (IS_PHONE ? "fast" : "small") : settings.engine);
-const loadKey = () => currentEngine() + ":" + settings.language;
+const loadKey = () => currentEngine();
 const saveSettings = () => localStorage.setItem("pm-settings", JSON.stringify(settings));
 
 // ---------------------------------------------------------------- 저장소 (IndexedDB)
@@ -108,8 +108,7 @@ function ensureModel() {
     loadingModel = loadKey();
     setBadge("모델 불러오는 중");
     setStatus("음성인식 모델 불러오는 중…");
-    worker.postMessage({ type: "load", engine: currentEngine(),
-                         language: settings.language === "auto" ? null : settings.language });
+    worker.postMessage({ type: "load", engine: currentEngine() });
   }
   return p;
 }
@@ -268,7 +267,7 @@ function langTag(text, lang) {
   if (lang) return lang.toUpperCase();
   return /[가-힣]/.test(text) ? "KO" : "EN";
 }
-const lineOf = (e) => `${settings.timestamps && e.t ? `[${e.t}] ` : ""}[${e.lang}] ${e.text}`;
+const lineOf = (e) => ({ text: `${settings.timestamps && e.t ? `[${e.t}] ` : ""}[${e.lang}] ${e.text}`, tr: e.tr });
 
 async function addEntry(label, text, lang) {
   if (!current) return;
@@ -277,6 +276,7 @@ async function addEntry(label, text, lang) {
   current.updatedAt = Date.now();
   await putMeeting(current);
   renderEntry(e, current.entries.length - 1);
+  if (settings.translate) requestTranslation(current, e);
   $("count").textContent = `${current.entries.length}줄`;
   if (!summarizing) $("sumBtn").disabled = false;
   $("entries").lastElementChild?.scrollIntoView({ block: "nearest", behavior: "smooth" });
@@ -284,13 +284,19 @@ async function addEntry(label, text, lang) {
 
 function renderEntry(e, i) {
   const li = document.createElement("li");
-  li.innerHTML = `<span class="meta"></span><span class="text" contenteditable="true"></span><button class="del" title="삭제">×</button>`;
+  li.innerHTML = `<span class="meta"></span><div class="body"><span class="text" contenteditable="true"></span>` +
+    `<div class="tr"></div></div><button class="del" title="삭제">×</button>`;
+  trEl.set(e, li.querySelector(".tr"));
+  showTranslation(e);
   li.querySelector(".meta").textContent = `${settings.timestamps && e.t ? e.t + " " : ""}${e.lang}`;
   const t = li.querySelector(".text");
   t.textContent = e.text;
   t.addEventListener("blur", async () => {   // 고친 내용 저장
     const v = t.textContent.trim();
-    if (v !== e.text) { e.text = v; current.updatedAt = Date.now(); await putMeeting(current); }
+    if (v !== e.text) {
+      e.text = v; current.updatedAt = Date.now(); await putMeeting(current);
+      if (settings.translate && e.tr !== undefined) requestTranslation(current, e);   // 고친 문장 다시 번역
+    }
   });
   li.querySelector(".del").addEventListener("click", async () => {
     if (!confirm("이 줄을 지울까요?")) return;
@@ -471,6 +477,78 @@ async function importFile(file) {
   }
 }
 
+// ---------------------------------------------------------------- 실시간 번역 (한국어↔영어)
+let trWorker = null, trReady = false, trWaiters = [], trId = 0;
+const trJobs = new Map();
+let trPending = 0;
+
+function startTrWorker() {
+  if (trWorker) return;
+  trWorker = new Worker(new URL("./translate-worker.js", import.meta.url), { type: "module" });
+  trWorker.onmessage = async ({ data }) => {
+    if (data.type === "progress") {
+      const pct = Math.floor((data.loaded / data.total) * 100);
+      $("trStatus").textContent = `번역 모델 준비 중… ${pct}% (${(data.loaded / 1e6).toFixed(0)}/${(data.total / 1e6).toFixed(0)}MB)` +
+        " — 처음 한 번은 인터넷으로 받습니다.";
+    } else if (data.type === "ready") {
+      trReady = true;
+      localStorage.setItem("pm-ready-translate", "1");
+      updateTrStatus();
+      trWaiters.forEach((w) => w.res()); trWaiters = [];
+    } else if (data.type === "result" || data.type === "error") {
+      const job = trJobs.get(data.id);
+      trJobs.delete(data.id);
+      trPending = Math.max(0, trPending - 1);
+      if (job && data.type === "result" && job.e.text === job.text) {
+        job.e.tr = data.text;
+        job.m.updatedAt = Date.now();
+        await putMeeting(job.m);
+        showTranslation(job.e);
+      } else if (data.type === "error" && !job) {
+        $("trStatus").textContent = "번역 모델을 불러오지 못했습니다: " + data.message;
+        trWaiters.forEach((w) => w.rej(new Error(data.message))); trWaiters = [];
+      }
+      updateTrStatus();
+    }
+  };
+}
+
+function ensureTranslator() {
+  startTrWorker();
+  if (trReady) return Promise.resolve();
+  const p = new Promise((res, rej) => trWaiters.push({ res, rej }));
+  if (trWaiters.length === 1) {
+    $("trStatus").textContent = "번역 모델 불러오는 중…";
+    trWorker.postMessage({ type: "load" });
+  }
+  return p;
+}
+
+function requestTranslation(m, e) {
+  if (!e.text) return;
+  startTrWorker();
+  const id = ++trId;
+  trJobs.set(id, { m, e, text: e.text });
+  trPending++;
+  e.tr = e.tr || "";
+  showTranslation(e, true);
+  trWorker.postMessage({ type: "translate", id, text: e.text, src: e.lang === "EN" ? "en" : "ko" });
+  updateTrStatus();
+}
+
+const trEl = new WeakMap();   // 줄 → 번역 표시 칸 (화면 요소는 저장 데이터에 넣지 않음)
+function showTranslation(e, waiting = false) {
+  const el = trEl.get(e);
+  if (!el) return;
+  el.textContent = e.tr ? "→ " + e.tr : waiting ? "→ 번역 중…" : "";
+  el.classList.toggle("wait", !e.tr && waiting);
+}
+
+function updateTrStatus() {
+  if (!settings.translate) { $("trStatus").textContent = ""; return; }
+  $("trStatus").textContent = trPending > 1 ? `번역 대기 ${trPending - 1}개` : trReady ? "번역 켜짐 (한국어↔영어)" : $("trStatus").textContent;
+}
+
 // ---------------------------------------------------------------- 회의 요약 (폰 안의 AI)
 let sumWorker = null, summarizing = false;
 
@@ -485,6 +563,7 @@ function summarize() {
   $("sumStatus").textContent = "준비 중…";
   // 폰 메모리를 아끼려고 음성인식 모델을 잠시 내림 (다음 녹음 때 다시 불러옴)
   worker.postMessage({ type: "unload" });
+  trWorker?.postMessage({ type: "unload" }); trReady = false;
   modelState = "none"; setBadge("모델 준비 전");
   sumWorker ||= new Worker(new URL("./summary-worker.js", import.meta.url), { type: "module" });
   const t0 = Date.now();
@@ -569,11 +648,19 @@ $("model").onchange = () => {
   settings.engine = $("model").value; saveSettings();
   reloadModel();
 };
-$("language").value = settings.language;
-$("language").onchange = () => {
-  if (recording) { alert("녹음을 정지한 뒤에 바꾸세요."); $("language").value = settings.language; return; }
-  settings.language = $("language").value; saveSettings();
-  reloadModel();
+// 언어 버튼 (녹음 중에도 바로 바꿀 수 있음 — 다음 문장부터 적용)
+function showLang() {
+  for (const b of document.querySelectorAll("#langBtns button")) b.classList.toggle("on", b.dataset.lang === settings.language);
+}
+for (const b of document.querySelectorAll("#langBtns button")) {
+  b.onclick = () => { settings.language = b.dataset.lang; saveSettings(); showLang(); };
+}
+showLang();
+$("translate").checked = !!settings.translate;
+$("translate").onchange = () => {
+  settings.translate = $("translate").checked; saveSettings();
+  if (settings.translate) ensureTranslator().catch(() => {});
+  else $("trStatus").textContent = "";
 };
 $("timestamps").checked = settings.timestamps;
 $("timestamps").onchange = () => { settings.timestamps = $("timestamps").checked; saveSettings(); renderAll(); };
@@ -608,6 +695,7 @@ document.addEventListener("visibilitychange", async () => {
     banner("이 주소에서는 마이크를 쓸 수 없습니다. https:// 주소로 열어 주세요.");
   }
   if (localStorage.getItem("pm-ready-" + loadKey())) ensureModel().catch(() => {});
+  if (settings.translate && localStorage.getItem("pm-ready-translate")) ensureTranslator().catch(() => {});
   navigator.storage?.persist?.().catch(() => {});   // 받은 모델이 저절로 지워지지 않게 요청
   // 오프라인 동작 + 빠른 인식(멀티스레드)을 위한 서비스워커
   if ("serviceWorker" in navigator) {

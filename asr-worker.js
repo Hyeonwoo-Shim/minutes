@@ -2,7 +2,7 @@
 //
 // 엔진 두 가지
 //  - fast  : Moonshine (한국어 전용·영어 전용 모델). 말한 길이만큼만 계산해서 폰 CPU에서도 빠름.
-//            한/영 자동이면 한국어 모델의 '확신도'가 낮을 때만 영어 모델로도 받아 적어 더 그럴듯한 쪽을 씀.
+//            한/영 자동이면 두 모델로 모두 받아 적고 '확신도'가 높은 쪽을 씀.
 //  - small : Whisper small. 정확하지만 무거움 — GPU가 좋은 PC·고성능 폰용.
 //            (Whisper는 2초짜리 말도 항상 30초 분량을 계산해서 폰 CPU에서는 매우 느림)
 import { pipeline, env, Tensor, LogitsProcessor } from "./vendor/transformers.min.js";
@@ -58,8 +58,8 @@ async function unloadAll() {
   loadedKey = "";
 }
 
-async function load(eng, language) {
-  const key = eng + ":" + (language || "auto");
+async function load(eng) {
+  const key = eng;
   if (loadedKey === key) return;
   await unloadAll();
   engine = eng;
@@ -74,8 +74,9 @@ async function load(eng, language) {
   } else {
     device = "wasm";   // Moonshine은 GPU보다 CPU가 빠름 (확인 완료)
     const cpu = { device: "wasm", dtype: "fp32" };
-    if (language !== "en") models.moonKo = await asr(IDS.moonKo, cpu);
-    if (language !== "ko") models.moonEn = await asr(IDS.moonEn, cpu);
+    // 언어 버튼(자동/한국어/영어)을 바로 바꿀 수 있게 두 모델을 다 올려 둠
+    models.moonKo = await asr(IDS.moonKo, cpu);
+    models.moonEn = await asr(IDS.moonEn, cpu);
     const warm = new Float32Array(8000);
     for (const m of [models.moonKo, models.moonEn]) if (m) await m(warm, { max_new_tokens: 4 });
   }
@@ -136,7 +137,6 @@ async function moonshine(p, audio) {
   return { text, score: tracker.score - (repeated ? 0.3 : 0) };
 }
 
-const KO_SURE = -0.12;   // 한국어 확신도가 이보다 높으면 영어 모델은 돌리지 않음 (시험값: 한국어 -0.01~-0.05, 영어 발언 -0.2)
 
 async function transcribe(audio, language) {
   const sec = audio.length / 16000;
@@ -150,7 +150,9 @@ async function transcribe(audio, language) {
   // Moonshine
   if (language === "en") return { lang: "en", text: (await moonshine(models.moonEn, audio)).text };
   const ko = await moonshine(models.moonKo, audio);
-  if (language === "ko" || ko.score >= KO_SURE) return { lang: "ko", text: ko.text };
+  if (language === "ko") return { lang: "ko", text: ko.text };
+  // 자동: 영어 모델로도 받아 적어 확신도가 높은 쪽 선택
+  // (한국어 모델은 영어 발음을 한글로 그럴듯하게 받아 적어 한국어 확신도만으로는 영어를 놓침 — 실사용에서 확인)
   const en = await moonshine(models.moonEn, audio);
   return en.text && en.score > ko.score ? { lang: "en", text: en.text } : { lang: "ko", text: ko.text };
 }
@@ -162,7 +164,7 @@ self.onmessage = async ({ data }) => {
       return;
     }
     if (data.type === "load") {
-      await load(data.engine, data.language);
+      await load(data.engine);
       postMessage({ type: "ready", threads: env.backends.onnx.wasm.numThreads, device, engine });
     } else if (data.type === "transcribe") {
       const t0 = performance.now();

@@ -60,3 +60,10 @@ textarea { width: 100%; font: inherit; font-size: 15px; line-height: 1.5; paddin
 .speed.ok { color: #1E8449; }
 .speed.slow { color: var(--red); }
 .badge { white-space: nowrap; }
+.seg { display: inline-flex; border: 1px solid var(--navy); border-radius: 8px; overflow: hidden; }
+.seg button { font: inherit; font-size: 14px; padding: 7px 12px; border: 0; background: #fff; color: var(--navy); cursor: pointer; }
+.seg button + button { border-left: 1px solid var(--navy); }
+.seg button.on { background: var(--navy); color: #fff; }
+.entries .body { flex: 1; min-width: 0; }
+.entries .tr { color: var(--navy); font-size: 14px; margin-top: 3px; }
+.entries .tr.wait { color: var(--muted); font-style: italic; }

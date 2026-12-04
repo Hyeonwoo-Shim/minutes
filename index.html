@@ -49,6 +49,14 @@
       <button id="recBtn" class="btn rec" disabled>● 시작</button>
       <div class="meter"><div id="level"></div></div>
     </div>
+    <div class="row wrap">
+      <span class="label" style="margin:0">말하는 언어</span>
+      <div id="langBtns" class="seg">
+        <button data-lang="auto">자동</button><button data-lang="ko">한국어</button><button data-lang="en">영어</button>
+      </div>
+    </div>
+    <label class="check"><input id="translate" type="checkbox"> 실시간 번역 (한국어→영어, 영어→한국어)</label>
+    <div id="trStatus" class="status"></div>
     <div id="status" class="status">회의록을 생성한 뒤 [시작]을 누르세요.</div>
     <div id="speed" class="speed"></div>
     <div id="progress" class="progress" hidden><div></div></div>
@@ -96,12 +104,6 @@
       <option value="auto">자동 (폰: 빠름, PC: 정확)</option>
       <option value="fast">빠름 — 폰 권장 (약 220MB)</option>
       <option value="small">정확 — 고성능 PC용 (약 400MB)</option>
-    </select>
-    <label class="label" for="language">언어</label>
-    <select id="language">
-      <option value="auto">한국어+영어 자동</option>
-      <option value="ko">한국어</option>
-      <option value="en">영어</option>
     </select>
     <label class="check"><input id="timestamps" type="checkbox"> 시간 표시 [10:00:00]</label>
     <label class="label">회의록 양식</label>

@@ -58,6 +58,23 @@ function makeRun(doc, text, { bold = false, color = null } = {}) {
   return r;
 }
 
+/** 회의내용 한 줄: "원문" 또는 {text, tr} (tr = 번역, 같은 문단에 줄바꿈 후 파란 글씨) */
+function appendLine(p, item, afterRun = null) {
+  const doc = p.ownerDocument;
+  const { text, tr } = typeof item === "string" ? { text: item } : item;
+  const runs = [];
+  if (!afterRun) runs.push(makeRun(doc, text));
+  if (tr) {
+    const br = doc.createElementNS(W, "w:r");
+    br.appendChild(doc.createElementNS(W, "w:br"));
+    runs.push(br, makeRun(doc, "→ " + tr, { color: "1F4E79" }));
+  }
+  let anchor = afterRun;
+  for (const r of runs) {
+    if (anchor) { anchor.parentNode.insertBefore(r, anchor.nextSibling); anchor = r; } else p.appendChild(r);
+  }
+}
+
 function setRunText(run, text) {
   for (const c of Array.from(run.childNodes)) if (c.localName !== "rPr") run.removeChild(c);
   const t = run.ownerDocument.createElementNS(W, "w:t");
@@ -112,7 +129,7 @@ class CellTarget {
       const p = prev ? emptyCopy(first) : first;
       if (prev) prev.parentNode.insertBefore(p, prev.nextSibling);
       singleSpacing(p);
-      p.appendChild(makeRun(p.ownerDocument, line));
+      appendLine(p, line);
       prev = p;
     }
   }
@@ -122,12 +139,14 @@ class PlaceholderTarget {
   constructor(p, run, desc) { this.p = p; this.run = run; this.desc = desc; }
   set(text) { setRunText(this.run, text || ""); }
   setLines(lines) {
-    setRunText(this.run, lines[0] || "");
+    const first = lines[0] || "";
+    setRunText(this.run, typeof first === "string" ? first : first.text);
+    appendLine(this.p, first, this.run);   // 첫 줄의 번역
     let prev = this.p;
     for (const line of lines.slice(1)) {
       const p = emptyCopy(this.p);
       singleSpacing(p);
-      p.appendChild(makeRun(p.ownerDocument, line));
+      appendLine(p, line);
       prev.parentNode.insertBefore(p, prev.nextSibling);
       prev = p;
     }
